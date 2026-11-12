@@ -5,7 +5,6 @@ import matplotlib.pyplot as plt
 device = 'cuda' if torch.cuda.is_available() else 'cpu'
 
 from torch.utils.data import DataLoader
-from torch.utils.tensorboard import SummaryWriter
 
 
 def plot_loss_curves(results: dict[str, list[float]]):
@@ -299,7 +298,7 @@ def testing_loop_batch(
 
 
 # progress bar
-from tqdm.auto import tqdm # to automatically guess the environment
+from tqdm import tqdm
 # To verify the speed performance
 from timeit import default_timer as timer
 
@@ -331,7 +330,7 @@ def eval_model(
 
     model.eval()
     with torch.inference_mode():
-        for X, y in tqdm(data_loader):
+        for X, y in data_loader:
             X = X.to(device)
             y = y.to(device)
             y_pred = model(X)
@@ -353,6 +352,46 @@ def eval_model(
         "training_time (sec)": training_time,
         }
 
+from torch.utils.tensorboard import SummaryWriter
+
+def create_sum_writer(
+    exper_name:str,
+    model_name:str,
+    details:str=""
+) -> SummaryWriter:
+    """
+    Creates a `torch.utils.tensorboard.SummaryWriter()` instance,
+    tracking the specifics of the experiment in the folder location created.
+
+    **All args must be Unix folder-like strings, ideally without spaces or special characters**.
+
+    The resulting log folder will be `runs/timestamp/experiment_name/model_name/details`
+
+    Args:
+    ---
+    -   `exper_name`: A String containing the experiment name
+    -   `model_name`: A String withe the model class/name
+    -   `details`: An optional string containing more information
+
+    Returns:
+    ---
+    -   A SummaryWriter instance whose log_dir is setted to `runs/timestamp/experiment_name/model_name{/details}`
+    """
+    from datetime import datetime
+    import os
+
+    # get current timestamp on reverse order
+    timestamp = datetime.now().strftime("%Y-%m-%d")
+
+
+    log_dir = os.path.join("runs", timestamp, exper_name, model_name)
+    if details != "":
+        log_dir = os.path.join(log_dir, details)
+
+    print(f"[INFO] Creating a `SummaryWriter` saving at `{log_dir}`")
+
+    return SummaryWriter(log_dir=log_dir)
+
 
 def train_model_with_batches(
         model: nn.Module,
@@ -366,6 +405,7 @@ def train_model_with_batches(
         eval_fn=None,
         is_classification: bool=False,
         verbose:int=0,
+        experiment_name:str="",
     ) -> dict:
     """
     Executes a full model training
@@ -389,12 +429,14 @@ def train_model_with_batches(
     * `is_classification`: Wheter is a classification mode or not
         If it is, is assumed that the `eval_fn` will require the use of `torch.argmax(dim=1)` to be applied on the predictions
     * `verbose`: Determines the amount of printing done through training. 0 is none, 1 or more is for each epoch.
+    * `experiment_name`: An identifier for the experiment
     """
 
     if not train_data:
         return {}
-    torch.manual_seed(RND_SEED)
-    torch.cuda.manual_seed(RND_SEED if RND_SEED else 0)
+    if not RND_SEED is None:
+        torch.manual_seed(RND_SEED)
+        torch.cuda.manual_seed(RND_SEED)
 
 
     optimizer = optimizer_fn(
@@ -404,12 +446,16 @@ def train_model_with_batches(
     device = next(model.parameters()).device
 
     # writer for experiment treacking
-    writer = SummaryWriter()
+    writer = create_sum_writer(
+        exper_name=experiment_name,
+        model_name=model.__class__.__name__,
+        details=f"Epochs-{N_EPOCHS}___Loss_fn-{loss_fn.__class__.__name__}___Optmizer-{optimizer.__class__.__name__}___Learning_Rate-{lr}___Random_Seed-{RND_SEED}"
+    )
 
     # Start counting the time
     start = timer()
 
-    for ep in range(1, N_EPOCHS+1):
+    for ep in tqdm(range(1, N_EPOCHS+1)):
         train_loss, _ = training_loop_batch(
             model,
             train_data,
@@ -432,13 +478,13 @@ def train_model_with_batches(
             print(f" - Test Loss:  {test_loss:.4f}")
             print(f" - Test Eval: {test_eval:.2f}%")
 
+        # Add results to SummaryWriter
         writer.add_scalars(
-            main_tag = "Loss",
-            tag_scalar_dict = {
+            main_tag="Loss",
+            tag_scalar_dict={
                 "train_loss": train_loss,
-                "test_loss": test_loss,
-            },
-            global_step = ep
+                "test_loss": test_loss},
+            global_step=ep
         )
         writer.add_scalars(
             main_tag="Eval",
@@ -447,22 +493,25 @@ def train_model_with_batches(
             },
             global_step=ep
         )
-        rnd = None
-        for x, _ in train_data:
-            rnd = torch.randn_like(x).to(device)
 
-        writer.add_graph(
-            model=model,
-            input_to_model=rnd,
-        )
+        if verbose > 1:
+            rnd = None
+            for x, _ in train_data:
+                rnd = torch.randn_like(x).to(device)
+
+            writer.add_graph(
+                model=model,
+                input_to_model=rnd,
+            )
+
+        # Close the writer
+        writer.close()
 
     training_time = print_train_timer(
         start,
         timer(),
         device,
     )
-
-    writer.close()
 
     return eval_model(
         model,
