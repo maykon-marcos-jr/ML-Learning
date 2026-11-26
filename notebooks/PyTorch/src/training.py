@@ -398,8 +398,7 @@ def train_model_with_batches(
         train_data: DataLoader[torch.Tensor],
         test_data: DataLoader[torch.Tensor],
         loss_fn: nn.Module,
-        optimizer_fn,
-        lr: float,
+        optimizer,
         N_EPOCHS: int,
         RND_SEED: int|None=None,
         eval_fn=None,
@@ -417,8 +416,7 @@ def train_model_with_batches(
     * `test_data`: The dataloader contaning the test data in batches
     * `loss_fn`: Measures of predictions error compared with the labels `y`
         must receive the prediction and the labels in this specific order
-    * `optimizer`: The optimizer module (non-instantiated) used to calibrate the model parameters
-        Will be set to work with the model parameters
+    * `optimizer`: The optimizer used to calibrate the model parameters
     * `lr`: Learning rate to be passed to the optimizer
     * `N_EPOCHS`: Number of training epochs
     * `RND_SEED`: Value for torch.manual_seed
@@ -438,18 +436,13 @@ def train_model_with_batches(
         torch.manual_seed(RND_SEED)
         torch.cuda.manual_seed(RND_SEED)
 
-
-    optimizer = optimizer_fn(
-        params=model.parameters(),
-        lr=lr
-    )
     device = next(model.parameters()).device
 
     # writer for experiment treacking
     writer = create_sum_writer(
         exper_name=experiment_name,
         model_name=model.__class__.__name__,
-        details=f"Epochs-{N_EPOCHS}___Loss_fn-{loss_fn.__class__.__name__}___Optmizer-{optimizer.__class__.__name__}___Learning_Rate-{lr}___Random_Seed-{RND_SEED}"
+        details=f"Epochs-{N_EPOCHS}___Loss_fn-{loss_fn.__class__.__name__}___Optmizer-{optimizer.__class__.__name__}___Random_Seed-{RND_SEED}"
     )
 
     # Start counting the time
