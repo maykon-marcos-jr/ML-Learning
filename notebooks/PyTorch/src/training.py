@@ -2,9 +2,24 @@ import torch
 from torch import nn, Tensor, optim
 import matplotlib.pyplot as plt
 
-device = 'cuda' if torch.cuda.is_available() else 'cpu'
+DEVICE = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
 
 from torch.utils.data import DataLoader
+
+# # Calculate accuracy (a classification metric)
+# def accuracy_fn(y_true: Tensor, y_pred: Tensor) -> float:
+#     """Calculates accuracy between truth labels and predictions.
+
+#     Args:
+#         y_true (torch.Tensor): Truth labels for predictions.
+#         y_pred (torch.Tensor): Predictions to be compared to predictions.
+
+#     Returns:
+#         torch.float: Accuracy value between y_true and y_pred, e.g. 78.45
+#     """
+#     correct = torch.eq(y_true, y_pred).sum().item()
+#     acc = (correct / len(y_pred)) * 100
+#     return acc
 
 
 def plot_loss_curves(results: dict[str, list[float]]):
@@ -174,7 +189,7 @@ def training_loop_batch(
         device: torch.device,
         eval_fn=None,
         is_classification: bool=False,
-    ) -> tuple[Tensor, Tensor|None]:
+    ) -> tuple[Tensor, Tensor]:
     """
     Performs a epoch of model training
 
@@ -225,22 +240,21 @@ def training_loop_batch(
 
 
     accumulate_loss /= size
-    if eval_fn is None:
-        accumulate_eval = None
-    else:
+    if not eval_fn is None:
         accumulate_eval /= size
 
     return accumulate_loss, accumulate_eval
 
 
 def testing_loop_batch(
+
         model: nn.Module,
         data: DataLoader[torch.Tensor],
         loss_fn: nn.Module,
         device: torch.device,
         eval_fn=None,
         is_classification: bool=False,
-    ) -> tuple[Tensor, Tensor|None]:
+    ) -> tuple[Tensor, Tensor]:
     """
     Performs a epoch of model testing
 
@@ -289,9 +303,7 @@ def testing_loop_batch(
                 accumulate_eval += eval
 
         accumulate_loss /= size
-        if eval_fn is None:
-            accumulate_eval = None
-        else:
+        if not eval_fn is None:
             accumulate_eval /= size
 
     return accumulate_loss, accumulate_eval
@@ -305,7 +317,7 @@ from timeit import default_timer as timer
 
 def print_train_timer(start: float,
                       end: float,
-                      device: torch.device|None = None
+                      device: torch.device,
                       ) -> float:
     """
     prints the difference between start and end
@@ -316,11 +328,12 @@ def print_train_timer(start: float,
 
 
 def eval_model(
+
         model: nn.Module,
         data_loader: DataLoader,
         loss_fn: nn.Module,
-        device: torch.device|str,
         eval_fn=None,
+        device: torch.device|str=DEVICE,
         training_time:float=-1.0,
         ) -> dict:
     if type(device) == str:
@@ -393,7 +406,7 @@ def create_sum_writer(
     return SummaryWriter(log_dir=log_dir)
 
 
-def train_model_with_batches(
+def train_model(
         model: nn.Module,
         train_data: DataLoader[torch.Tensor],
         test_data: DataLoader[torch.Tensor],
@@ -405,7 +418,7 @@ def train_model_with_batches(
         is_classification: bool=False,
         verbose:int=0,
         experiment_name:str="",
-    ) -> dict:
+    ) -> tuple[dict, dict]:
     """
     Executes a full model training
     Iterating through all the dataloader in batches
@@ -428,10 +441,28 @@ def train_model_with_batches(
         If it is, is assumed that the `eval_fn` will require the use of `torch.argmax(dim=1)` to be applied on the predictions
     * `verbose`: Determines the amount of printing done through training. 0 is none, 1 or more is for each epoch.
     * `experiment_name`: An identifier for the experiment
+
+
+    Returns:
+    * `train_results`: A dictionary with the results achieved by the model on each training epoch.
+        {
+            "train_loss": [tensor(epoch1), tensor(epoch2), ..., tensor(N_EPOCHS)],
+            "test_loss":  [tensor(epoch1), tensor(epoch2), ..., tensor(N_EPOCHS)],
+            "train_eval": [tensor(epoch1), tensor(epoch2), ..., tensor(N_EPOCHS)],
+            "test_eval":  [tensor(epoch1), tensor(epoch2), ..., tensor(N_EPOCHS)],
+        }
+    * `model_results`: A dictionary with the results of the fully trained model.
+        {
+            "model_name": str,
+            "model_loss": float,
+            "model_eval (%)": float,
+            "device": str,
+            "training_time (sec)": str,
+        }
     """
 
     if not train_data:
-        return {}
+        return {}, {}
     if not RND_SEED is None:
         torch.manual_seed(RND_SEED)
         torch.cuda.manual_seed(RND_SEED)
@@ -445,16 +476,26 @@ def train_model_with_batches(
         details=f"Epochs-{N_EPOCHS}___Loss_fn-{loss_fn.__class__.__name__}___Optmizer-{optimizer.__class__.__name__}___Random_Seed-{RND_SEED}"
     )
 
+    # Create saving dictionary
+    train_results = {
+        "train_loss": [],
+        "test_loss": [],
+        "train_eval": [],
+        "test_eval": [],
+    }
+
     # Start counting the time
     start = timer()
 
     for ep in tqdm(range(1, N_EPOCHS+1)):
-        train_loss, _ = training_loop_batch(
+        train_loss, train_eval = training_loop_batch(
             model,
             train_data,
             loss_fn,
             optimizer,
             device,
+            eval_fn,
+            is_classification
         )
         test_loss, test_eval = testing_loop_batch(
             model,
@@ -468,8 +509,15 @@ def train_model_with_batches(
         if verbose > 0:
             print(f"Epoch: {ep}")
             print(f" - Train Loss: {train_loss:.4f}")
+            print(f" - Train Eval: {(train_eval if train_eval else 0.0):.2f}%")
             print(f" - Test Loss:  {test_loss:.4f}")
-            print(f" - Test Eval: {test_eval:.2f}%")
+            print(f" - Test Eval: {(test_eval if test_eval else 0.0):.2f}%")
+
+        # Store on results dictionary
+        train_results["train_loss"].append(train_loss.cpu().detach())
+        train_results["train_eval"].append(train_eval.cpu().detach() if train_eval else torch.tensor(0))
+        train_results["test_loss"].append(test_loss.cpu().detach())
+        train_results["test_eval"].append(test_eval.cpu().detach() if train_eval else torch.tensor(0))
 
         # Add results to SummaryWriter
         writer.add_scalars(
@@ -506,11 +554,13 @@ def train_model_with_batches(
         device,
     )
 
-    return eval_model(
+    model_results = eval_model(
         model,
         test_data,
         loss_fn,
-        device,
         eval_fn,
+        device,
         training_time,
     )
+
+    return train_results, model_results
