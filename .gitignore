@@ -7,3 +7,4 @@ datasets/
 notebooks/PyTorch/models/
 notebooks/PyTorch/runs/
 notebooks/PyTorch/data/
+notebooks/PyTorch/.gradio/
