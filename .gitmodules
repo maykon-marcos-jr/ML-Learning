@@ -1,3 +1,6 @@
 [submodule "_Docs-ML"]
 	path = _Docs-ML
 	url = https://github.com/maykon-marcos-jr/ML-Learning.wiki.git
+[submodule "demos"]
+	path = demos
+	url = git@hf.co:spaces/maykonmjr/demos
